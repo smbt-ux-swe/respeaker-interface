@@ -1,4 +1,4 @@
-// server.js
+// server.js - Updated with available dates endpoint
 require('dotenv').config(); 
 const express = require('express');
 const AWS = require('aws-sdk');
@@ -21,12 +21,9 @@ const dynamoDB = new AWS.DynamoDB();
 // Helper: Find the highest "Trial_x" in the data object
 // -----------------------------------------------------------------------------
 function getHighestTrialKey(item) {
-  // item might look like: { "Trial_1": {...}, "Trial_2": {...}, "Trial_5": {...}, ... }
-  // We want the largest trial number
   const trialKeys = Object.keys(item).filter((key) => key.startsWith('Trial_'));
   if (trialKeys.length === 0) return null;
 
-  // Convert "Trial_5" => 5, "Trial_10" => 10, then find max
   let maxNum = 0;
   let maxTrial = null;
   trialKeys.forEach((t) => {
@@ -38,6 +35,35 @@ function getHighestTrialKey(item) {
   });
   return maxTrial;
 }
+
+// -----------------------------------------------------------------------------
+// Route: GET /api/available-dates
+// Returns all unique dates that have data in the respeaker-analysis table
+// -----------------------------------------------------------------------------
+app.get('/api/available-dates', async (req, res) => {
+  try {
+    // Scan the table to get all unique dates
+    // Note: In production, you might want to maintain a separate index or table for this
+    const params = {
+      TableName: 'respeaker-analysis',
+      ProjectionExpression: '#Date',
+      ExpressionAttributeNames: {
+        '#Date': 'Date'
+      }
+    };
+
+    const data = await dynamoDB.scan(params).promise();
+    
+    // Extract unique dates
+    const dates = [...new Set(data.Items.map(item => item.Date.S))];
+    dates.sort((a, b) => new Date(b) - new Date(a)); // Sort by most recent first
+
+    return res.status(200).json({ dates });
+  } catch (error) {
+    console.error('Error fetching available dates:', error);
+    return res.status(500).json({ error: 'Internal Server Error' });
+  }
+});
 
 // -----------------------------------------------------------------------------
 // Route: GET /api/data
@@ -53,8 +79,6 @@ app.get('/api/data', async (req, res) => {
     }
 
     // 1) Fetch from respeaker-analysis table all items matching date = dateParam
-    //    We assume the Partition Key is date, and Sort Key is Pi_id.
-    //    We then want to get *all* Pi_id for that date.
     const paramsRespeaker = {
       TableName: 'respeaker-analysis',
       KeyConditionExpression: '#Date = :dateVal',
@@ -67,32 +91,23 @@ app.get('/api/data', async (req, res) => {
     };
 
     const respData = await dynamoDB.query(paramsRespeaker).promise();
-    // This returns multiple items (one per Pi_id, presumably).
 
     // 2) For each item, find the highest Trial_X, parse the data
     let groupsData = [];
     for (let i = 0; i < respData.Items.length; i++) {
       const item = respData.Items[i];
-      // Example item: { Date: {S: '2025-04-03'}, Pi_id: {S: '2'}, Trial_5: {...} }
-
-      // Convert from DynamoDB shapes to JS objects
       const piId = item.Pi_id.S;
-      const trialKeys = Object.keys(item).filter((k) => k.startsWith('Trial_'));
-
+      
       // Identify the highest trial
       const highestTrial = getHighestTrialKey(item);
-      if (!highestTrial) continue; // no trial data found
+      if (!highestTrial) continue;
 
-      // trialData is the value of the highest trial
-      // which is typically stored under item[highestTrial].M
       const trialDataRaw = item[highestTrial].M;
       
-      // We'll convert that raw Dynamo object to a more readable structure.
-      // Each key is like "0-60", "15-75", etc., each containing subkeys like "Emotion", "Word_Count", ...
+      // Convert that raw Dynamo object to a more readable structure
       let timeframes = {};
       for (const timeframe in trialDataRaw) {
         const timeframeData = trialDataRaw[timeframe].M;
-        // Parse each field within that timeframe
         let parsedEmotion = {};
         let parsedWordCount = {};
         let parsedTopics = {};
@@ -154,29 +169,23 @@ app.get('/api/data', async (req, res) => {
       }
 
       groupsData.push({
-        date: item.date ? item.date.S : null,   // or item.Date.S, depending on how your table is defined
+        date: dateParam,
         piId,
         trial: highestTrial,
         timeframes,
       });
     }
 
-    // 3) Also fetch from Team_assignment table the data for each Session/Pi_id
-    //    The example you gave uses "SessionID" as key. Suppose Pi_id is same as SessionID
-    //    We'll get them individually or do a BatchGet if needed.
-    //    For demonstration, let's assume we just fetch them all or by matching sessionID = piId.
-    //    This is entirely up to your schema, but here's a possible approach.
-
-    // For demonstration, let's fetch them one by one:
+    // 3) Fetch from Team_assignment table for each Session/Pi_id
     let teamAssignments = [];
     for (let groupObj of groupsData) {
       const piId = groupObj.piId;
-      // Suppose "SessionID" == "piId"
+      // For now using hardcoded SessionID: "3" as in original
+      // You may want to change this to use piId or another mapping
       const paramsTeam = {
         TableName: 'Team_assignment',
         Key: {
-          // SessionID: { S: piId },
-          SessionID: { S: "3" },
+          SessionID: { S: "3" }, // Or use piId if that's the correct mapping
         },
       };
       try {
