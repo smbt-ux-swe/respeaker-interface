@@ -13,37 +13,19 @@ const API_CONFIG = {
 
 function App() {
   const { data, topicColors, isLoading } = UseGroupData(API_CONFIG);
-  const [hoveredData, setHoveredData] = useState(null);
   const [pinnedData, setPinnedData] = useState(null);
-
-  const handleSpeakerHover = (speaker, groupId) => {
-    if (!pinnedData) {
-      setHoveredData(speaker ? { type: 'speaker', content: speaker, groupId } : null);
-    }
-  };
 
   const handleSpeakerClick = (speaker, groupId) => {
     setPinnedData({ type: 'speaker', content: speaker, groupId });
-    setHoveredData(null);
-  };
-
-  const handleGroupHover = (group) => {
-    if (!pinnedData) {
-      setHoveredData(group ? { type: 'group', content: group, groupId: group.piId } : null);
-    }
   };
 
   const handleGroupClick = (group) => {
     setPinnedData({ type: 'group', content: group, groupId: group.piId });
-    setHoveredData(null);
   };
 
   const handleClosePanel = () => {
     setPinnedData(null);
-    setHoveredData(null);
   };
-
-  const displayData = pinnedData || hoveredData;
 
   if (isLoading) {
     return (
@@ -68,18 +50,17 @@ function App() {
                 key={`group-${group.piId}-${idx}`}
                 groupData={group}
                 topicColors={topicColors}
-                onSpeakerHover={(speaker) => handleSpeakerHover(speaker, group.piId)}
                 onSpeakerClick={(speaker) => handleSpeakerClick(speaker, group.piId)}
-                onGroupHover={handleGroupHover}
                 onGroupClick={handleGroupClick}
+                selectedData={pinnedData}
               />
             ))}
           </div>
         </div>
 
-        {displayData && (
+        {pinnedData && (
           <RightPanel 
-            data={displayData}
+            data={pinnedData}
             onClose={handleClosePanel}
           />
         )}

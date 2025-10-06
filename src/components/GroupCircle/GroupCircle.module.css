@@ -19,6 +19,7 @@
   animation: highlightFadeIn 0.2s ease;
 }
 
+
 /* Center group node */
 .groupCircle {
   position: absolute;
@@ -205,7 +206,6 @@
   .groupContainer { min-width: 240px; max-width: 380px; }
 }
 
-/* 모션 최소화 선호 고려 */
 @media (prefers-reduced-motion: reduce) {
   .groupContainer,
   .speakerCircle,
