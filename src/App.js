@@ -9,13 +9,14 @@ import UseGroupData from './hooks/UseGroupData';
 
 const API_CONFIG = {
   BASE_URL: 'http://localhost:4000/api/data',
+  DATES_URL: 'http://localhost:4000/api/available-dates',
   POLL_INTERVAL: 3000,
-  DEFAULT_DATE: '2025-04-15',
-  AVAILABLE_DATES: ['2025-04-17','2025-04-16','2025-04-15','2025-04-14','2025-04-12','2025-04-03','2025-04-02'],
+  DATE_REFRESH_INTERVAL: 10000, // Check for new dates every 10 seconds
 };
 
 function App() {
-  const [selectedDate, setSelectedDate] = useState(API_CONFIG.DEFAULT_DATE);
+  const [selectedDate, setSelectedDate] = useState(null);
+  const [availableDates, setAvailableDates] = useState([]);
   const [isSimulationMode, setIsSimulationMode] = useState(false);
   const [currentTimeframe, setCurrentTimeframe] = useState(null);
   const [pinnedData, setPinnedData] = useState(null);
@@ -23,18 +24,40 @@ function App() {
   // 오버레이 제어용 상태
   const [isDateSwitching, setIsDateSwitching] = useState(false);
   const [isInitialLoad, setIsInitialLoad] = useState(true);
+  
+  // Fetch available dates from API
+  useEffect(() => {
+    async function fetchAvailableDates() {
+      try {
+        const response = await fetch(API_CONFIG.DATES_URL);
+        const data = await response.json();
+        if (data.dates && data.dates.length > 0) {
+          setAvailableDates(data.dates);
+          // Set initial date if not already set
+          if (!selectedDate) {
+            setSelectedDate(data.dates[0]); // Most recent date
+          }
+        }
+      } catch (error) {
+        console.error('Error fetching available dates:', error);
+      }
+    }
+
+    fetchAvailableDates();
+    // Refresh available dates periodically to catch new data
+    const intervalId = setInterval(fetchAvailableDates, API_CONFIG.DATE_REFRESH_INTERVAL);
+    return () => clearInterval(intervalId);
+  }, [selectedDate]);
 
   const { data, topicColors, isLoading } = UseGroupData({
     ...API_CONFIG,
-    DEFAULT_DATE: selectedDate,
+    DEFAULT_DATE: selectedDate || availableDates[0],
   });
 
-  // 최초 로딩이 끝나면 초기 로딩 플래그 끄기 (폴링 중 isLoading에는 반응 X)
   useEffect(() => {
     if (!isLoading && isInitialLoad) setIsInitialLoad(false);
   }, [isLoading, isInitialLoad]);
 
-  // 날짜 전환 → 오버레이 ON
   const handleDateChange = (newDate) => {
     setIsDateSwitching(true);
     setSelectedDate(newDate);
@@ -43,17 +66,13 @@ function App() {
     setPinnedData(null);
   };
 
-  // 날짜 전환 오버레이는, 로딩이 끝났을 때만 OFF
   useEffect(() => {
     if (isDateSwitching && !isLoading && data && data.length > 0) {
-      // 데이터가 실제로 들어오고 약간의 여유시간 후 오버레이 해제
       const t = setTimeout(() => setIsDateSwitching(false), 700);
       return () => clearTimeout(t);
     }
   }, [isLoading, data, isDateSwitching]);
   
-
-  // 타임프레임
   const allTimeframes = useMemo(() => {
     if (!data || data.length === 0) return {};
     return data[0]?.timeframes || {};
@@ -109,7 +128,6 @@ function App() {
 
   const handleTimeframeChange = (timeframe) => setCurrentTimeframe(timeframe);
 
-  // 오버레이 노출 조건: "초기 로딩 중" 또는 "날짜 전환 중"
   const showLoadingOverlay = (isInitialLoad && isLoading) || isDateSwitching;
 
   return (
@@ -118,7 +136,7 @@ function App() {
         <LegendPanel
           topicColors={topicColors}
           date={selectedDate}
-          availableDates={API_CONFIG.AVAILABLE_DATES}
+          availableDates={availableDates}
           onDateChange={handleDateChange}
           isSimulationMode={isSimulationMode}
           onSimulationModeToggle={handleSimulationModeToggle}
