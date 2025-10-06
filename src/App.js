@@ -1,11 +1,12 @@
 // App.js
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import styles from './App.module.css';
 import LegendPanel from './components/LegendPanel/LegendPanel';
 import GroupCircle from './components/GroupCircle/GroupCircle';
 import RightPanel from './components/RightPanel/RightPanel';
 import SimulationControl from './components/SimulationControl/SimulationControl';
 import UseGroupData from './hooks/UseGroupData';
+import { processSpeakerData } from './utils/SpeakerProcessors';
 
 const API_CONFIG = {
   BASE_URL: 'http://localhost:4000/api/data',
@@ -19,12 +20,13 @@ function App() {
   const [availableDates, setAvailableDates] = useState([]);
   const [isSimulationMode, setIsSimulationMode] = useState(false);
   const [currentTimeframe, setCurrentTimeframe] = useState(null);
-  const [pinnedData, setPinnedData] = useState(null);
 
-  // 오버레이 제어용 상태
+  // Stores lightweight reference for pinned data (not the whole snapshot)
+  const [pinnedRef, setPinnedRef] = useState(null);
+
   const [isDateSwitching, setIsDateSwitching] = useState(false);
   const [isInitialLoad, setIsInitialLoad] = useState(true);
-  
+
   // Fetch available dates from API
   useEffect(() => {
     async function fetchAvailableDates() {
@@ -33,9 +35,8 @@ function App() {
         const data = await response.json();
         if (data.dates && data.dates.length > 0) {
           setAvailableDates(data.dates);
-          // Set initial date if not already set
           if (!selectedDate) {
-            setSelectedDate(data.dates[0]); // Most recent date
+            setSelectedDate(data.dates[0]);
           }
         }
       } catch (error) {
@@ -44,7 +45,6 @@ function App() {
     }
 
     fetchAvailableDates();
-    // Refresh available dates periodically to catch new data
     const intervalId = setInterval(fetchAvailableDates, API_CONFIG.DATE_REFRESH_INTERVAL);
     return () => clearInterval(intervalId);
   }, [selectedDate]);
@@ -63,7 +63,7 @@ function App() {
     setSelectedDate(newDate);
     setCurrentTimeframe(null);
     setIsSimulationMode(false);
-    setPinnedData(null);
+    setPinnedRef(null);
   };
 
   useEffect(() => {
@@ -72,7 +72,7 @@ function App() {
       return () => clearTimeout(t);
     }
   }, [isLoading, data, isDateSwitching]);
-  
+
   const allTimeframes = useMemo(() => {
     if (!data || data.length === 0) return {};
     return data[0]?.timeframes || {};
@@ -89,6 +89,7 @@ function App() {
     }
   }, [data, allTimeframes, currentTimeframe]);
 
+  // Slice data according to the current timeframe if in simulation mode
   const filteredData = useMemo(() => {
     if (!isSimulationMode || !currentTimeframe || !data) return data;
     return data.map((group) => {
@@ -106,13 +107,16 @@ function App() {
     });
   }, [data, isSimulationMode, currentTimeframe]);
 
+  // Handlers for group/speaker clicks
   const handleSpeakerClick = (speaker, groupId) => {
-    setPinnedData({ type: 'speaker', content: speaker, groupId });
+    setPinnedRef({ type: 'speaker', groupId, speakerId: speaker.speakerID });
   };
+
   const handleGroupClick = (group) => {
-    setPinnedData({ type: 'group', content: group, groupId: group.piId });
+    setPinnedRef({ type: 'group', groupId: group.piId });
   };
-  const handleClosePanel = () => setPinnedData(null);
+
+  const handleClosePanel = () => setPinnedRef(null);
 
   const handleSimulationModeToggle = () => {
     setIsSimulationMode(!isSimulationMode);
@@ -129,6 +133,35 @@ function App() {
   const handleTimeframeChange = (timeframe) => setCurrentTimeframe(timeframe);
 
   const showLoadingOverlay = (isInitialLoad && isLoading) || isDateSwitching;
+
+  // Resolve pinnedRef into the latest data (auto-updates on each frame)
+  const resolvedPinnedData = useMemo(() => {
+    if (!pinnedRef || !filteredData) return null;
+    const group = filteredData.find(g => g.piId === pinnedRef.groupId);
+    if (!group) return null;
+
+    if (pinnedRef.type === 'group') {
+      return { type: 'group', content: group, groupId: group.piId };
+    }
+
+    const sortedKeys = Object.keys(group.timeframes || {}).sort((a, b) => {
+      const aStart = parseInt(a.split('-')[0], 10);
+      const bStart = parseInt(b.split('-')[0], 10);
+      return aStart - bStart;
+    });
+
+    const speakerDetails = processSpeakerData(
+      group.speakers,
+      group.timeframes,
+      sortedKeys,
+      topicColors
+    );
+
+    const speaker = speakerDetails.find(s => s.speakerID === pinnedRef.speakerId);
+    if (!speaker) return null;
+
+    return { type: 'speaker', content: speaker, groupId: group.piId };
+  }, [pinnedRef, filteredData, topicColors, currentTimeframe]);
 
   return (
     <div className={styles.app}>
@@ -168,14 +201,14 @@ function App() {
                   topicColors={topicColors}
                   onSpeakerClick={(speaker) => handleSpeakerClick(speaker, group.piId)}
                   onGroupClick={handleGroupClick}
-                  selectedData={pinnedData}
+                  selectedData={resolvedPinnedData}
                 />
               ))}
             </div>
           </div>
         </div>
 
-        {pinnedData && <RightPanel data={pinnedData} onClose={handleClosePanel} />}
+        {resolvedPinnedData && <RightPanel data={resolvedPinnedData} onClose={handleClosePanel} />}
       </div>
     </div>
   );
